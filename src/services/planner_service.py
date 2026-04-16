@@ -51,12 +51,10 @@ class PlannerService:
             state_file.write_text(json.dumps(state, indent=2, ensure_ascii=False))
 
     def add_single_task(self, title: str, description: str) -> str:
-        task_manager = self.task_manager
-        existing = task_manager.list_pending_tasks()
-        task_num = len(existing) + 1
+        task_num = self._next_task_number()
         task_id = f"task-{task_num:03d}"
 
-        task_path = task_manager.task_dir / task_id
+        task_path = self.task_manager.task_dir / task_id
         task_path.mkdir(parents=True, exist_ok=True)
 
         desc_content = f"# Task: {title}\n\n## 任务描述\n{description}\n"
@@ -79,5 +77,18 @@ class PlannerService:
             "logs": [],
         }
         (task_path / "state.json").write_text(json.dumps(state, indent=2, ensure_ascii=False))
-
         return task_id
+
+    def _next_task_number(self) -> int:
+        task_dir = Path(self.task_manager.task_dir)
+        if not task_dir.exists():
+            return 1
+        max_num = 0
+        for d in task_dir.iterdir():
+            if d.is_dir() and d.name.startswith("task-"):
+                try:
+                    num = int(d.name.split("-")[1])
+                    max_num = max(max_num, num)
+                except (ValueError, IndexError):
+                    pass
+        return max_num + 1

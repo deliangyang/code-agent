@@ -7,15 +7,22 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import argparse
 import logging
+from pathlib import Path
 
 from config import Config
 from src.models.state import TaskManager
 from src.services.planner_service import PlannerService
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
+_config = Config()
+_log_dir = Path(_config.task_dir).parent
+_log_dir.mkdir(parents=True, exist_ok=True)
+_log_file = _log_dir / "coder-agent.log"
+
+fh = logging.FileHandler(_log_file, encoding="utf-8")
+fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+logging.getLogger().addHandler(fh)
+logging.getLogger().setLevel(logging.INFO)
+
 logger = logging.getLogger(__name__)
 
 

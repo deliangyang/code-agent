@@ -40,79 +40,82 @@ class ReviewLoop:
                 self.task_manager.append_log(task_id, "无历史代码，重新开始完整流程")
             self.task_manager.save_state(task_id, state)
 
-        engine = self._build_engine(task_id, state)
+        engine = self._build_engine(task_id, state, prefix="reviewer")
 
-        if state.status == TaskStatus.CODING_DONE:
-            logger.info(f"Resuming from review loop for task {task_id}")
-        else:
-            self.task_manager.append_log(task_id, "=== 开始任务执行 ===")
-            self.worker.run_with_engine(task_id, engine)
+        try:
+            if state.status == TaskStatus.CODING_DONE:
+                logger.info(f"Resuming from review loop for task {task_id}")
+            else:
+                self.task_manager.append_log(task_id, "=== 开始任务执行 ===")
+                self.worker.run_with_engine(task_id, engine, state)
+                state = self.task_manager.load_state(task_id)
+
+                if not state.files_modified:
+                    state.status = TaskStatus.COMPLETED
+                    state.completed_at = datetime.now().isoformat()
+                    self.task_manager.save_state(task_id, state)
+                    result_content = self._build_result(state)
+                    self.task_manager.save_result(task_id, result_content)
+                    self.task_manager.append_log(task_id, "=== 任务完成 (无代码改动) ===")
+                    return f"Task {task_id} completed (no code changes needed)"
+
+                state.status = TaskStatus.CODING_DONE
+                self.task_manager.save_state(task_id, state)
+
+            for round_num in range(1, self.config.max_review_rounds + 1):
+                review_result = self.reviewer.run_with_engine(task_id, engine)
+                self.task_manager.append_log(
+                    task_id,
+                    f"Review 第 {review_result['review_round']} 轮: {'通过' if review_result['approved'] else '不通过'}"
+                )
+
+                if review_result["approved"]:
+                    state = self.task_manager.load_state(task_id)
+                    state.status = TaskStatus.COMPLETED
+                    state.completed_at = datetime.now().isoformat()
+                    self.task_manager.save_state(task_id, state)
+
+                    token_usage = TokenTracker().get_task_usage(task_id)
+                    self.task_manager.append_log(task_id, f"Token consumption: {token_usage}")
+
+                    result_content = self._build_result(state)
+                    self.task_manager.save_result(task_id, result_content)
+                    self.task_manager.append_log(task_id, "=== 任务完成 ===")
+
+                    return f"Task {task_id} completed after {review_result['review_round']} review rounds"
+
+                state = self.task_manager.load_state(task_id)
+                state.status = TaskStatus.IN_PROGRESS
+                state.current_phase = "fixing"
+                self.task_manager.save_state(task_id, state)
+
+                if round_num >= self.config.max_review_rounds:
+                    state.status = TaskStatus.FAILED
+                    state.error = f"Max review rounds ({self.config.max_review_rounds}) reached"
+                    self.task_manager.save_state(task_id, state)
+                    self.task_manager.append_log(task_id, f"=== 任务失败: {state.error} ===")
+                    return f"Task {task_id} failed: max review rounds exceeded"
+
+                self._apply_review_fix(task_id, review_result, engine)
+
             state = self.task_manager.load_state(task_id)
-
             if not state.files_modified:
                 state.status = TaskStatus.COMPLETED
                 state.completed_at = datetime.now().isoformat()
                 self.task_manager.save_state(task_id, state)
-                result_content = self._build_result(state)
-                self.task_manager.save_result(task_id, result_content)
-                self.task_manager.append_log(task_id, "=== 任务完成 (无代码改动) ===")
-                return f"Task {task_id} completed (no code changes needed)"
-
-            state.status = TaskStatus.CODING_DONE
-            self.task_manager.save_state(task_id, state)
-
-        for round_num in range(1, self.config.max_review_rounds + 1):
-            review_result = self.reviewer.run_with_engine(task_id, engine)
-            self.task_manager.append_log(
-                task_id,
-                f"Review 第 {review_result['review_round']} 轮: {'通过' if review_result['approved'] else '不通过'}"
-            )
-
-            if review_result["approved"]:
-                state = self.task_manager.load_state(task_id)
-                state.status = TaskStatus.COMPLETED
-                state.completed_at = datetime.now().isoformat()
-                self.task_manager.save_state(task_id, state)
-
                 token_usage = TokenTracker().get_task_usage(task_id)
-                self.task_manager.append_log(task_id, f"Token consumption: {token_usage}")
-
+                self.task_manager.append_log(task_id, f"Review fix: no code changes needed")
                 result_content = self._build_result(state)
                 self.task_manager.save_result(task_id, result_content)
-                self.task_manager.append_log(task_id, "=== 任务完成 ===")
+                self.task_manager.append_log(task_id, "=== 任务完成 (Review 建议无需修改) ===")
+                return f"Task {task_id} completed (no changes needed after review)"
 
-                return f"Task {task_id} completed after {review_result['review_round']} review rounds"
+            return f"Task {task_id} ended after max review rounds"
+        finally:
+            engine.close()
 
-            state = self.task_manager.load_state(task_id)
-            state.status = TaskStatus.IN_PROGRESS
-            state.current_phase = "fixing"
-            self.task_manager.save_state(task_id, state)
-
-            if round_num >= self.config.max_review_rounds:
-                state.status = TaskStatus.FAILED
-                state.error = f"Max review rounds ({self.config.max_review_rounds}) reached"
-                self.task_manager.save_state(task_id, state)
-                self.task_manager.append_log(task_id, f"=== 任务失败: {state.error} ===")
-                return f"Task {task_id} failed: max review rounds exceeded"
-
-            self._apply_review_fix(task_id, review_result, engine)
-
-        state = self.task_manager.load_state(task_id)
-        if not state.files_modified:
-            state.status = TaskStatus.COMPLETED
-            state.completed_at = datetime.now().isoformat()
-            self.task_manager.save_state(task_id, state)
-            token_usage = TokenTracker().get_task_usage(task_id)
-            self.task_manager.append_log(task_id, f"Review fix: no code changes needed")
-            result_content = self._build_result(state)
-            self.task_manager.save_result(task_id, result_content)
-            self.task_manager.append_log(task_id, "=== 任务完成 (Review 建议无需修改) ===")
-            return f"Task {task_id} completed (no changes needed after review)"
-
-        return f"Task {task_id} ended after max review rounds"
-
-    def _build_engine(self, task_id: str, state: TaskState) -> ConversationEngine:
-        engine = self.worker._build_engine(task_id)
+    def _build_engine(self, task_id: str, state: TaskState, prefix: str = "worker") -> ConversationEngine:
+        engine = self.worker._build_engine(task_id, prefix=prefix)
         if state.conversation_history:
             engine.set_history(state.conversation_history)
         return engine

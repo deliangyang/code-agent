@@ -111,6 +111,31 @@ class SearchTool:
         except Exception as e:
             return f"Error searching: {e}"
 
+    def grep_context(self, pattern: str, file_path: str = "", file_type: str = "", context: int = 20, max_results: int = 30) -> str:
+        cmd = ["rg", "--no-heading", "--color=never", "-C", str(context), "-n", "--max-count", str(max_results)]
+        if file_type:
+            cmd.extend(["-t", file_type])
+        cmd.append(pattern)
+        if file_path:
+            cmd.append(file_path)
+        try:
+            result = subprocess.run(
+                cmd,
+                cwd=self.work_dir,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if result.returncode == 1:
+                return f"No matches found for pattern: {pattern}"
+            return result.stdout.strip()
+        except FileNotFoundError:
+            return "Error: ripgrep (rg) is not installed"
+        except subprocess.TimeoutExpired:
+            return "Error: Search timed out"
+        except Exception as e:
+            return f"Error searching: {e}"
+
     def find_file(self, pattern: str) -> str:
         cmd = ["rg", "--files", "--glob", pattern]
         try:
@@ -238,6 +263,24 @@ class ToolRegistry:
             {
                 "type": "function",
                 "function": {
+                    "name": "search_context",
+                    "description": "Search file contents with large context lines (default 20 lines before/after match). Useful for understanding code around a keyword.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "pattern": {"type": "string", "description": "Search pattern (regex supported)"},
+                            "file_path": {"type": "string", "description": "Optional: restrict search to a specific file path"},
+                            "file_type": {"type": "string", "description": "Optional: file type filter (e.g., py, go, js)"},
+                            "context": {"type": "integer", "default": 20, "description": "Number of context lines before and after match"},
+                            "max_results": {"type": "integer", "default": 30, "description": "Max number of matches"},
+                        },
+                        "required": ["pattern"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "syntax_check",
                     "description": "Check syntax of a source file for supported languages (Python, JS/TS, Go, PHP, Shell)",
                     "parameters": {
@@ -267,6 +310,14 @@ class ToolRegistry:
                 arguments["pattern"],
                 arguments.get("file_type", ""),
                 arguments.get("max_results", 50),
+            )
+        elif tool_name == "search_context":
+            return self.search.grep_context(
+                arguments["pattern"],
+                arguments.get("file_path", ""),
+                arguments.get("file_type", ""),
+                arguments.get("context", 20),
+                arguments.get("max_results", 30),
             )
         elif tool_name == "find_file":
             return self.search.find_file(arguments["pattern"])

@@ -56,12 +56,7 @@ class WorkerAgent(BaseAgent):
 任务描述:
 {state.description}
 
-请开始执行这个任务。记得：
-1. 先查看当前项目结构
-2. 仔细阅读相关现有文件
-3. 按要求完成代码编写
-4. 完成后运行测试验证
-
+请直接开始执行。任务信息已在上方提供，不要查找 task 目录。
 """
         engine.add_message("user", user_prompt)
 
@@ -122,17 +117,6 @@ class WorkerAgent(BaseAgent):
             passed = [str(r) for r in syntax_results]
             self.task_manager.append_log(task_id, f"Syntax check after fix:\n" + "\n".join(passed))
 
-        self.task_manager.append_log(task_id, f"代码编写完成，提交 Review")
-        state.status = TaskStatus.CODING_DONE
-        self.task_manager.save_state(task_id, state)
-
-        return {
-            "task_id": task_id,
-            "status": TaskStatus.CODING_DONE,
-            "summary": result,
-            "files_modified": state.files_modified,
-        }
-
     _SKIP_DIRS = {"node_modules", "vendor", "target", ".git", "__pycache__", ".tox", "dist", "build", "site-packages"}
 
     @staticmethod
@@ -153,13 +137,14 @@ class WorkerAgent(BaseAgent):
                         continue
         return sorted(files)
 
-    def _build_engine(self, task_id: str = "") -> "ConversationEngine":
+    def _build_engine(self, task_id: str = "", prefix: str = "worker") -> "ConversationEngine":
         from src.core.conversation import ConversationEngine
         return ConversationEngine(
             config=self.config,
             system_prompt=self.system_prompt,
             tools=self.tools.get_tool_definitions(),
             task_id=task_id,
+            prefix=prefix,
         )
 
     def syntax_check(self, files: list[str]) -> list[CheckResult]:
