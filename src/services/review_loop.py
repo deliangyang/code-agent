@@ -4,7 +4,9 @@ import logging
 from datetime import datetime
 
 from config import Config
+from src.core.conversation import ConversationEngine
 from src.core.token_tracker import TokenTracker
+from src.core.tools import ToolRegistry
 from src.agents.worker import WorkerAgent
 from src.agents.reviewer import ReviewerAgent
 from src.models.state import TaskManager, TaskStatus, TaskState
@@ -21,14 +23,46 @@ class ReviewLoop:
 
     def run(self, task_id: str) -> str:
         state = self.task_manager.load_state(task_id)
-        if state and state.status == TaskStatus.CODING_DONE:
+        if not state:
+            raise ValueError(f"Task state not found for {task_id}")
+
+        if state.status == TaskStatus.FAILED:
+            self.task_manager.append_log(task_id, "=== 任务重试 ===")
+            state.error = ""
+            if state.current_review_round > 0 and state.files_modified:
+                state.status = TaskStatus.CODING_DONE
+                self.task_manager.append_log(task_id, f"代码已存在，从 Review 第 {state.current_review_round + 1} 轮继续")
+            else:
+                state.status = TaskStatus.PENDING
+                state.conversation_history = []
+                state.review_history = []
+                state.files_modified = []
+                self.task_manager.append_log(task_id, "无历史代码，重新开始完整流程")
+            self.task_manager.save_state(task_id, state)
+
+        engine = self._build_engine(task_id, state)
+
+        if state.status == TaskStatus.CODING_DONE:
             logger.info(f"Resuming from review loop for task {task_id}")
         else:
             self.task_manager.append_log(task_id, "=== 开始任务执行 ===")
-            self.worker.run(task_id)
+            self.worker.run_with_engine(task_id, engine)
+            state = self.task_manager.load_state(task_id)
+
+            if not state.files_modified:
+                state.status = TaskStatus.COMPLETED
+                state.completed_at = datetime.now().isoformat()
+                self.task_manager.save_state(task_id, state)
+                result_content = self._build_result(state)
+                self.task_manager.save_result(task_id, result_content)
+                self.task_manager.append_log(task_id, "=== 任务完成 (无代码改动) ===")
+                return f"Task {task_id} completed (no code changes needed)"
+
+            state.status = TaskStatus.CODING_DONE
+            self.task_manager.save_state(task_id, state)
 
         for round_num in range(1, self.config.max_review_rounds + 1):
-            review_result = self.reviewer.run(task_id)
+            review_result = self.reviewer.run_with_engine(task_id, engine)
             self.task_manager.append_log(
                 task_id,
                 f"Review 第 {review_result['review_round']} 轮: {'通过' if review_result['approved'] else '不通过'}"
@@ -61,19 +95,27 @@ class ReviewLoop:
                 self.task_manager.append_log(task_id, f"=== 任务失败: {state.error} ===")
                 return f"Task {task_id} failed: max review rounds exceeded"
 
-            fix_prompt = self._build_fix_prompt(review_result)
-            self.task_manager.save_description(task_id, fix_prompt, overwrite=True)
+            self._apply_review_fix(task_id, review_result, engine)
 
-            review_result_msg = f"""上一轮 Review 反馈：
-{review_result['comments']}
-改进建议：
-{chr(10).join(f'- {s}' for s in review_result['suggestions'])}
-
-请根据上述反馈修改代码。
-"""
-            self._apply_review_fix(task_id, review_result_msg)
+        state = self.task_manager.load_state(task_id)
+        if not state.files_modified:
+            state.status = TaskStatus.COMPLETED
+            state.completed_at = datetime.now().isoformat()
+            self.task_manager.save_state(task_id, state)
+            token_usage = TokenTracker().get_task_usage(task_id)
+            self.task_manager.append_log(task_id, f"Review fix: no code changes needed")
+            result_content = self._build_result(state)
+            self.task_manager.save_result(task_id, result_content)
+            self.task_manager.append_log(task_id, "=== 任务完成 (Review 建议无需修改) ===")
+            return f"Task {task_id} completed (no changes needed after review)"
 
         return f"Task {task_id} ended after max review rounds"
+
+    def _build_engine(self, task_id: str, state: TaskState) -> ConversationEngine:
+        engine = self.worker._build_engine(task_id)
+        if state.conversation_history:
+            engine.set_history(state.conversation_history)
+        return engine
 
     def _build_fix_prompt(self, review_result: dict) -> str:
         return f"""# Fix: Address Review Feedback
@@ -90,16 +132,18 @@ class ReviewLoop:
 3. 修改完成后再次提交 Review
 """
 
-    def _apply_review_fix(self, task_id: str, feedback_msg: str):
+    def _apply_review_fix(self, task_id: str, review_result: dict, engine: ConversationEngine):
         state = self.task_manager.load_state(task_id)
         if not state:
             return
 
-        engine = self.worker._build_engine(task_id)
-        if state.conversation_history:
-            engine.set_history(state.conversation_history)
+        fix_prompt = f"""Review 反馈：
+{review_result['comments']}
+改进建议：
+{chr(10).join(f'- {s}' for s in review_result['suggestions'])}
 
-        engine.add_message("user", feedback_msg)
+请直接修改代码。"""
+        engine.add_message("user", fix_prompt)
 
         result = engine.process_with_tools(
             tool_executor=self.worker.tools.call_tool,
@@ -150,7 +194,7 @@ class ReviewLoop:
 {token_usage}
 
 ## Files Modified
-{chr(10).join(f'- {f}' for f in state.files_modified)}
+{chr(10).join(f'- {f}' for f in state.files_modified) if state.files_modified else '(None)'}
 
 ## Review History ({len(state.review_history)} rounds)
 {chr(10).join(f'- Round {r["round"]}: {"Approved" if r["approved"] else "Changes Requested"}' for r in state.review_history)}

@@ -21,10 +21,20 @@ class ReviewerAgent(BaseAgent):
     def run(self, task_id: str) -> dict:
         if not self.task_manager:
             self.task_manager = TaskManager(self.config)
-
         state = self.task_manager.load_state(task_id)
         if not state:
             raise ValueError(f"Task state not found for {task_id}")
+
+        engine = ConversationEngine(config=self.config, system_prompt=self.system_prompt, task_id=task_id)
+        return self.run_with_engine(task_id, engine, state)
+
+    def run_with_engine(self, task_id: str, engine: ConversationEngine, state: TaskState = None) -> dict:
+        if not self.task_manager:
+            self.task_manager = TaskManager(self.config)
+        if not state:
+            state = self.task_manager.load_state(task_id)
+            if not state:
+                raise ValueError(f"Task state not found for {task_id}")
 
         state.status = TaskStatus.REVIEWING
         self.task_manager.save_state(task_id, state)
@@ -32,12 +42,6 @@ class ReviewerAgent(BaseAgent):
 
         task_files = self._get_task_files(state)
         files_content = self._read_files_content(task_files)
-
-        engine = ConversationEngine(
-            config=self.config,
-            system_prompt=self.system_prompt,
-            task_id=task_id,
-        )
 
         previous_feedback = ""
         if state.review_history:
@@ -56,7 +60,6 @@ class ReviewerAgent(BaseAgent):
 请使用以下 JSON 格式回复：
 {{"approved": true/false, "comments": "...", "suggestions": ["...", "..."]}}
 """
-
         engine.add_message("user", review_prompt)
 
         response = engine.chat_completion()
@@ -87,14 +90,29 @@ class ReviewerAgent(BaseAgent):
             "review_round": state.current_review_round,
         }
 
+    _SKIP_DIRS = {"node_modules", "vendor", "target", ".git", "__pycache__", ".tox", "dist", "build", "site-packages"}
+
     def _get_task_files(self, state: TaskState) -> list[str]:
-        return state.files_modified if state.files_modified else []
+        if not state.files_modified:
+            return []
+        return [fp for fp in state.files_modified if not any(d in fp.split(os.sep) for d in self._SKIP_DIRS)]
+
+    def _detect_lang(self, file_path: str) -> str:
+        ext_map = {
+            ".py": "python", ".go": "go", ".js": "javascript", ".mjs": "javascript",
+            ".cjs": "javascript", ".ts": "typescript", ".tsx": "typescript",
+            ".php": "php", ".sh": "bash", ".rb": "ruby", ".rs": "rust",
+            ".java": "java", ".kt": "kotlin", ".swift": "swift", ".cpp": "cpp",
+            ".c": "c", ".h": "c", ".css": "css", ".html": "html",
+        }
+        return ext_map.get(os.path.splitext(file_path)[1].lower(), "")
 
     def _read_files_content(self, files: list[str]) -> str:
         contents = []
         for fp in files:
+            lang = self._detect_lang(fp)
             content = self.tools.file_system.read_file(fp)
-            contents.append(f"## {fp}\n```python\n{content}\n```")
+            contents.append(f"## {fp}\n```{lang}\n{content}\n```")
         return "\n".join(contents)
 
     @staticmethod

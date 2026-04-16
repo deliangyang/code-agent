@@ -74,7 +74,7 @@ class TaskManager:
             f.write(f"{log_entry}\n\n")
 
     def save_result(self, task_id: str, content: str):
-        self.init_task_dir(task_id)
+        self.result_dir.mkdir(parents=True, exist_ok=True)
         result_file = self.result_dir / f"{task_id}.result.md"
         result_file.write_text(content, encoding="utf-8")
 
@@ -90,7 +90,7 @@ class TaskManager:
                 pending.append(task_path.name)
                 continue
             state = self.load_state(task_path.name)
-            if state and state.status in (TaskStatus.PENDING, TaskStatus.PAUSED):
+            if state and state.status in (TaskStatus.PENDING, TaskStatus.PAUSED, TaskStatus.FAILED):
                 pending.append(task_path.name)
         return pending
 

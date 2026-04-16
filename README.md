@@ -109,16 +109,22 @@ coder-agent/
 └── result/                    # 结果目录
 ```
 
-## Task 目录结构
+## 目录结构
 
-每个任务是一个独立目录：
+每个项目的任务存储在用户目录下：
 
 ```
-task/task-001/
-├── description.md     # 任务描述
-├── state.json         # 任务状态（可恢复）
-└── log.md             # 执行日志
+~/.coder-agent/{项目绝对路径(-分隔)}/
+├── task/              # 任务目录
+│   ├── task-001/      # 每个任务独立子目录
+│   │   ├── description.md
+│   │   ├── state.json
+│   │   └── log.md
+│   └── task-002/
+└── result/            # 任务结果目录
 ```
+
+可通过环境变量 `TASK_DIR` 和 `RESULT_DIR` 覆盖默认路径。
 
 ## Review 流程
 

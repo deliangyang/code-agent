@@ -26,25 +26,29 @@ class PlannerService:
         return result
 
     def _init_task_state(self, task_id: str):
-        state = {
-            "task_id": task_id,
-            "title": task_id,
-            "description": self.task_manager.load_description(task_id),
-            "status": "pending",
-            "current_phase": "pending",
-            "conversation_history": [],
-            "review_history": [],
-            "current_review_round": 0,
-            "error": "",
-            "last_updated": datetime.now().isoformat(),
-            "started_at": datetime.now().isoformat(),
-            "completed_at": "",
-            "files_modified": [],
-            "logs": [],
-        }
-        (self.task_manager._task_dir_path(task_id) / "state.json").write_text(
-            json.dumps(state, indent=2, ensure_ascii=False)
-        )
+        task_path = self.task_manager._task_dir_path(task_id)
+        task_path.mkdir(parents=True, exist_ok=True)
+
+        state_file = task_path / "state.json"
+        if not state_file.exists():
+            desc = self.task_manager.load_description(task_id)
+            state = {
+                "task_id": task_id,
+                "title": task_id,
+                "description": desc,
+                "status": "pending",
+                "current_phase": "pending",
+                "conversation_history": [],
+                "review_history": [],
+                "current_review_round": 0,
+                "error": "",
+                "last_updated": datetime.now().isoformat(),
+                "started_at": datetime.now().isoformat(),
+                "completed_at": "",
+                "files_modified": [],
+                "logs": [],
+            }
+            state_file.write_text(json.dumps(state, indent=2, ensure_ascii=False))
 
     def add_single_task(self, title: str, description: str) -> str:
         task_manager = self.task_manager
