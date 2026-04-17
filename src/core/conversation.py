@@ -11,6 +11,35 @@ from src.core.stream_logger import StreamLogger
 
 logger = logging.getLogger(__name__)
 
+_TOOL_RESULT_MAX_CHARS = 8000
+_TOOL_RESULT_HEAD = 120
+_TOOL_RESULT_TAIL = 120
+_KEEP_RECENT_TOOL_RESULTS = 4
+
+
+def _truncate_tool_result(text: str) -> str:
+    if len(text) <= _TOOL_RESULT_MAX_CHARS:
+        return text
+    head = text[:_TOOL_RESULT_HEAD]
+    tail = text[-_TOOL_RESULT_TAIL:]
+    truncated = len(text) - _TOOL_RESULT_HEAD - _TOOL_RESULT_TAIL
+    return f"{head}\n... [{truncated} chars truncated] ...\n{tail}"
+
+
+def _compress_history(messages: list[dict], keep_recent: int = _KEEP_RECENT_TOOL_RESULTS) -> list[dict]:
+    tool_msg_count = 0
+    compressed = []
+    for msg in reversed(messages):
+        if msg.get("role") == "tool":
+            tool_msg_count += 1
+            if tool_msg_count > keep_recent:
+                content = msg.get("content", "")
+                if content and len(content) > _TOOL_RESULT_HEAD + _TOOL_RESULT_TAIL + 100:
+                    msg = {**msg, "content": _truncate_tool_result(content)}
+        compressed.append(msg)
+    compressed.reverse()
+    return compressed
+
 
 class ConversationEngine:
     def __init__(self, config: Config, system_prompt: str, tools: Optional[list] = None, task_id: str = "", prefix: str = "worker"):
@@ -68,9 +97,11 @@ class ConversationEngine:
         if user_input:
             self.add_message("user", user_input)
 
+        send_messages = _compress_history(self.messages)
+
         kwargs = {
             "model": self.model,
-            "messages": self.messages,
+            "messages": send_messages,
             "max_tokens": self.max_tokens,
             "temperature": self.temperature,
             "stream": True,
@@ -120,19 +151,26 @@ class ConversationEngine:
         content = "".join(thinking_parts)
         tool_calls_list = []
 
-        if tool_calls_chunks and tool_executor:
-            tool_calls_list = self._handle_tool_calls(tool_calls_chunks, tool_executor)
-
         msg_data = {
             "role": "assistant",
             "content": content if content else None,
         }
-        if tool_calls_list:
+        if tool_calls_chunks:
+            tc_info = []
+            for _idx in sorted(tool_calls_chunks.keys()):
+                tc = tool_calls_chunks[_idx]
+                tc_info.append({
+                    "id": tc["id"] or f"call_{_idx}",
+                    "function": {"name": tc["function"]["name"], "arguments": tc["function"]["arguments"]},
+                })
             msg_data["tool_calls"] = [
                 {"id": tc["id"], "type": "function", "function": tc["function"]}
-                for tc in tool_calls_list
+                for tc in tc_info
             ]
         self.messages.append(msg_data)
+
+        if tool_calls_chunks and tool_executor:
+            tool_calls_list = self._handle_tool_calls(tool_calls_chunks, tool_executor)
 
         token_count = 0
         if usage:

@@ -11,17 +11,35 @@ class FileSystemTool:
     name = "file_operations"
     description = "Read, write, create, and modify files in the workspace"
 
-    def read_file(self, file_path: str) -> str:
-        path = Path(file_path)
+    def __init__(self, work_dir: str = "."):
+        self.work_dir = Path(work_dir).resolve()
+
+    def _resolve(self, file_path: str) -> Path:
+        p = Path(file_path)
+        if not p.is_absolute():
+            p = self.work_dir / p
+        return p
+
+    def read_file(self, file_path: str, offset: int = 0, limit: int = 0) -> str:
+        path = self._resolve(file_path)
         if not path.exists():
             return f"Error: File not found: {file_path}"
         try:
-            return path.read_text(encoding="utf-8")
+            lines = path.read_text(encoding="utf-8").splitlines()
+            total = len(lines)
+            if offset > 0 or limit > 0:
+                start = max(0, offset - 1) if offset > 0 else 0
+                end = start + limit if limit > 0 else total
+                end = min(end, total)
+                selected = lines[start:end]
+                header = f"[Lines {start+1}-{end} of {total}]\n"
+                return header + "\n".join(selected)
+            return "\n".join(lines)
         except Exception as e:
             return f"Error reading file: {e}"
 
     def write_file(self, file_path: str, content: str) -> str:
-        path = Path(file_path)
+        path = self._resolve(file_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             path.write_text(content, encoding="utf-8")
@@ -30,7 +48,7 @@ class FileSystemTool:
             return f"Error writing file: {e}"
 
     def edit_file(self, file_path: str, old_str: str, new_str: str) -> str:
-        path = Path(file_path)
+        path = self._resolve(file_path)
         if not path.exists():
             return f"Error: File not found: {file_path}"
         content = path.read_text(encoding="utf-8")
@@ -44,7 +62,7 @@ class FileSystemTool:
         return f"Successfully replaced text in {file_path}"
 
     def list_directory(self, dir_path: str = ".") -> str:
-        path = Path(dir_path)
+        path = self._resolve(dir_path)
         if not path.exists():
             return f"Error: Directory not found: {dir_path}"
         entries = []
@@ -155,7 +173,7 @@ class SearchTool:
 
 class ToolRegistry:
     def __init__(self, work_dir: str = "."):
-        self.file_system = FileSystemTool()
+        self.file_system = FileSystemTool(work_dir=work_dir)
         self.shell = ShellTool(allowed_dir=work_dir)
         self.search = SearchTool(work_dir=work_dir)
         from src.core.syntax_checker import SyntaxChecker
@@ -167,10 +185,14 @@ class ToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "read_file",
-                    "description": "Read the content of a file",
+                    "description": "Read file content. Use offset/limit to read only the part you need instead of the whole file. Prefer edit_file over read+write for modifications.",
                     "parameters": {
                         "type": "object",
-                        "properties": {"file_path": {"type": "string", "description": "Path to the file"}},
+                        "properties": {
+                            "file_path": {"type": "string", "description": "Path to the file"},
+                            "offset": {"type": "integer", "default": 0, "description": "1-based start line number (0 = read all)"},
+                            "limit": {"type": "integer", "default": 0, "description": "Max lines to return (0 = no limit)"},
+                        },
                         "required": ["file_path"],
                     },
                 },
@@ -296,7 +318,11 @@ class ToolRegistry:
 
     def call_tool(self, tool_name: str, arguments: dict) -> str:
         if tool_name == "read_file":
-            return self.file_system.read_file(arguments["file_path"])
+            return self.file_system.read_file(
+                arguments["file_path"],
+                arguments.get("offset", 0),
+                arguments.get("limit", 0),
+            )
         elif tool_name == "write_file":
             return self.file_system.write_file(arguments["file_path"], arguments["content"])
         elif tool_name == "edit_file":

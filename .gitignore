@@ -1,3 +1,5 @@
 /.env
 **/*.pyc
 __pycache__/
+/.mock_test_dir
+/.vscode

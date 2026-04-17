@@ -30,7 +30,16 @@ class PlannerService:
         task_path.mkdir(parents=True, exist_ok=True)
 
         state_file = task_path / "state.json"
-        if not state_file.exists():
+        needs_write = True
+        if state_file.exists():
+            try:
+                data = json.loads(state_file.read_text(encoding="utf-8"))
+                if data.get("task_id"):
+                    needs_write = False
+            except (json.JSONDecodeError, ValueError):
+                pass
+
+        if needs_write:
             desc = self.task_manager.load_description(task_id)
             state = {
                 "task_id": task_id,

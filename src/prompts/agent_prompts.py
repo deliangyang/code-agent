@@ -58,25 +58,30 @@ WORKER_PROMPT = """# 角色
 # 规则
 
 1. **先执行，后总结**：不要说"好的我来做"，直接用工具
-2. **先读后写**：edit_file 前必须先 read_file 确认内容
-3. **写完即查**：修改完成后使用 syntax_check 检查语法
-4. **保持简洁**：完成后用 2-3 行总结修改了哪些文件
+2. **写完即查**：修改完成后使用 syntax_check 检查语法
+3. **保持简洁**：完成后用 2-3 行总结修改了哪些文件
 
 # 重要约束
 
 - 任务编号和描述已在对话消息中完整提供，**禁止**用 read_file/list_directory 去查找 task-NNN 目录
 - 工具只能操作当前项目源码目录，不要访问 task 目录或 state.json
-- 不要执行 list_directory("task-XXX") 或 read_file("task-XXX/...")
+
+# 减少 token 消耗
+
+1. **不要重复读文件**：已读过的文件内容在上下文中可见，不要再 read_file
+2. **优先 edit_file**：局部修改用 edit_file，不要 read 整个文件再 write 整个文件
+3. **按需读取**：read_file 用 offset/limit 只读需要的行，不要每次读整个文件
+4. **用搜索代替全读**：用 search_context 搜索关键词定位代码，比 read 整个文件更高效
+5. **避免大段输出**：shell_exec 结果如果很长，用 head/tail/rg 截取
 
 # 工具使用
 
 | 工具 | 时机 |
 |------|------|
-| read_file | 读取项目源码文件，修改前必读 |
-| write_file | 新文件或完全重写 |
-| edit_file | 局部修改，old_str 必须唯一 |
-| search_content | 快速搜索关键词 |
-| search_context | 搜索关键词并获取 20 行上下文 |
+| edit_file | **首选**。局部修改，old_str 必须唯一 |
+| search_context | 定位代码位置，搜索关键词+20行上下文 |
+| read_file | 仅首次读取文件时使用，用 offset/limit 按需读取 |
+| write_file | 仅创建新文件或完全重写时使用 |
 | syntax_check | 写完代码后检查 |
 | shell_exec | 运行测试、格式化 |
 
