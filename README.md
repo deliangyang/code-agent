@@ -20,7 +20,7 @@
 
 ### 核心组件
 
-- **Planner Agent**: 将复杂需求拆分为最小可执行任务
+- **Planner Agent**: 将复杂需求拆分为最小可执行任务（默认无工具模式，减少 token）
 - **Worker Agent**: 使用 OpenAI API 进行代码生成，支持多轮对话和工具调用
 - **Reviewer Agent**: 对代码进行审查，提出改进建议
 - **Review Loop**: 自动执行 Coding → Review → Fix 循环，直到 Review 通过
@@ -55,8 +55,11 @@ cp .env.example .env
 ### 3. 添加任务
 
 ```bash
-#方式1: AI 自动拆分需求为多个任务
+# 方式1: AI 自动拆分需求为多个任务（默认无工具模式）
 python scripts/add_task.py --requirement "帮我创建一个 Flask 的 REST API 服务..."
+
+# 如需兼容旧流程，可显式启用工具模式
+python main.py plan --use-tools "帮我创建一个 Flask 的 REST API 服务..."
 
 # 方式2: 手动添加单个任务
 python scripts/add_task.py --title "创建用户模型" --description "编写 User model 类..."

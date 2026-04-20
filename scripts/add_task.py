@@ -26,8 +26,10 @@ logging.getLogger().setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def run_plan(config: Config, requirement: str):
+def run_plan(config: Config, requirement: str, use_tools: bool | None = None):
     logger.info("AI Planner splitting requirement into tasks...")
+    if use_tools is not None:
+        config.planner_use_tools = use_tools
     service = PlannerService(config)
     result = service.plan(requirement)
     if result.get("task_ids"):
@@ -48,12 +50,13 @@ def main():
     group.add_argument("--title", "-t", help="Task title (for single task)")
     parser.add_argument("--description", "-d", help="Task description (used with --title)")
     parser.add_argument("--execute", "-e", action="store_true", help="Start worker service after adding")
+    parser.add_argument("--planner-use-tools", action="store_true", help="Enable tool-based planner mode")
 
     args = parser.parse_args()
     config = Config()
 
     if args.requirement:
-        run_plan(config, args.requirement)
+        run_plan(config, args.requirement, use_tools=args.planner_use_tools)
     elif args.title:
         if not args.description:
             parser.error("--description is required when using --title")

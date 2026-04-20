@@ -15,6 +15,15 @@ _TOOL_RESULT_MAX_CHARS = 8000
 _TOOL_RESULT_HEAD = 120
 _TOOL_RESULT_TAIL = 120
 _KEEP_RECENT_TOOL_RESULTS = 4
+_NON_TOOL_HEAD = 300
+_NON_TOOL_TAIL = 300
+
+
+def _truncate_long_text(text: str, max_chars: int, head: int = _NON_TOOL_HEAD, tail: int = _NON_TOOL_TAIL) -> str:
+    if len(text) <= max_chars:
+        return text
+    truncated = len(text) - head - tail
+    return f"{text[:head]}\n... [{truncated} chars truncated] ...\n{text[-tail:]}"
 
 
 def _truncate_tool_result(text: str) -> str:
@@ -26,16 +35,32 @@ def _truncate_tool_result(text: str) -> str:
     return f"{head}\n... [{truncated} chars truncated] ...\n{tail}"
 
 
-def _compress_history(messages: list[dict], keep_recent: int = _KEEP_RECENT_TOOL_RESULTS) -> list[dict]:
+def _compress_history(
+    messages: list[dict],
+    keep_recent_tool_results: int = _KEEP_RECENT_TOOL_RESULTS,
+    keep_recent_messages: int = 24,
+    non_tool_max_chars: int = 3000,
+) -> list[dict]:
     tool_msg_count = 0
+    normal_msg_count = 0
     compressed = []
     for msg in reversed(messages):
-        if msg.get("role") == "tool":
+        role = msg.get("role")
+        if role == "tool":
             tool_msg_count += 1
-            if tool_msg_count > keep_recent:
+            if tool_msg_count > keep_recent_tool_results:
                 content = msg.get("content", "")
                 if content and len(content) > _TOOL_RESULT_HEAD + _TOOL_RESULT_TAIL + 100:
                     msg = {**msg, "content": _truncate_tool_result(content)}
+        elif role in {"user", "assistant"}:
+            normal_msg_count += 1
+            content = msg.get("content")
+            if (
+                isinstance(content, str)
+                and normal_msg_count > keep_recent_messages
+                and len(content) > non_tool_max_chars
+            ):
+                msg = {**msg, "content": _truncate_long_text(content, non_tool_max_chars)}
         compressed.append(msg)
     compressed.reverse()
     return compressed
@@ -97,7 +122,12 @@ class ConversationEngine:
         if user_input:
             self.add_message("user", user_input)
 
-        send_messages = _compress_history(self.messages)
+        send_messages = _compress_history(
+            self.messages,
+            keep_recent_tool_results=_KEEP_RECENT_TOOL_RESULTS,
+            keep_recent_messages=self.config.context_keep_recent_messages,
+            non_tool_max_chars=self.config.context_non_tool_max_chars,
+        )
 
         kwargs = {
             "model": self.model,

@@ -22,12 +22,18 @@ def main():
 
     if command == "plan":
         from scripts.add_task import run_plan
-        requirement = " ".join(sys.argv[2:])
+        plan_args = sys.argv[2:]
+        use_tools = False
+        if "--use-tools" in plan_args:
+            use_tools = True
+            plan_args = [arg for arg in plan_args if arg != "--use-tools"]
+        requirement = " ".join(plan_args)
         if not requirement:
-            print("Usage: python main.py plan <requirement>")
+            print("Usage: python main.py plan [--use-tools] <requirement>")
             sys.exit(1)
+        from config import Config
         config = Config()
-        run_plan(config, requirement)
+        run_plan(config, requirement, use_tools=use_tools)
     elif command == "add":
         from scripts.add_task import main as add_main
         sys.argv = [sys.argv[0], *sys.argv[2:]]

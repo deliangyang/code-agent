@@ -32,6 +32,9 @@ class Config:
     poll_interval: float = field(default_factory=lambda: float(os.getenv("POLL_INTERVAL", "5.0")))
     max_review_rounds: int = field(default_factory=lambda: int(os.getenv("MAX_REVIEW_ROUNDS", "10")))
     max_conversation_turns: int = field(default_factory=lambda: int(os.getenv("MAX_CONVERSATION_TURNS", "50")))
+    planner_use_tools: bool = field(default_factory=lambda: os.getenv("PLANNER_USE_TOOLS", "false").lower() == "true")
+    context_keep_recent_messages: int = field(default_factory=lambda: int(os.getenv("CONTEXT_KEEP_RECENT_MESSAGES", "24")))
+    context_non_tool_max_chars: int = field(default_factory=lambda: int(os.getenv("CONTEXT_NON_TOOL_MAX_CHARS", "3000")))
 
     _task_dir: str = field(default="", repr=False)
     _result_dir: str = field(default="", repr=False)
