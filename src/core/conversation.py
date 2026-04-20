@@ -68,6 +68,7 @@ def _compress_history(
 
 class ConversationEngine:
     def __init__(self, config: Config, system_prompt: str, tools: Optional[list] = None, task_id: str = "", prefix: str = "worker"):
+        self.config = config
         self.client = OpenAI(**config.get_client_kwargs())
         self.model = config.model
         self.max_tokens = config.max_tokens
